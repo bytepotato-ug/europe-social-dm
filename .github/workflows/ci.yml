@@ -47,6 +47,11 @@ jobs:
   swift:
     name: Swift (iPhone, iPad, Mac)
     runs-on: macos-latest
+    if: github.event_name != 'schedule'
+    concurrency:
+      group: ${{ github.workflow }}-swift-${{ github.ref }}
+      cancel-in-progress: true
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
       - run: swift test
