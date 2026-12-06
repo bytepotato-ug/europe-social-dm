@@ -35,8 +35,9 @@ public enum DmKrypto {
         public var h: Int?
         public var alt: String?
         public var d: Int?
-        public init(id: String, n: String, typ: String, b: Int? = nil, h: Int? = nil, alt: String? = nil, d: Int? = nil) {
-            self.id = id; self.n = n; self.typ = typ; self.b = b; self.h = h; self.alt = alt; self.d = d
+        public var sha256: String?
+        public init(id: String, n: String, typ: String, b: Int? = nil, h: Int? = nil, alt: String? = nil, d: Int? = nil, sha256: String? = nil) {
+            self.id = id; self.n = n; self.typ = typ; self.b = b; self.h = h; self.alt = alt; self.d = d; self.sha256 = sha256
         }
         public var istTon: Bool { DmKrypto.tonArten.contains(typ) }
 
@@ -44,12 +45,15 @@ public enum DmKrypto {
         func geprueft() -> Anhang? {
             guard id.range(of: #"^[A-Za-z0-9_-]{22}$"#, options: .regularExpression) != nil,
                   n.range(of: #"^[A-Za-z0-9_-]{16}$"#, options: .regularExpression) != nil else { return nil }
+            if let sha256 {
+                guard let bytes = Data(b64u: sha256), bytes.count == 32, bytes.b64u == sha256 else { return nil }
+            }
             if DmKrypto.tonArten.contains(typ) {
                 guard let d, (1...300).contains(d) else { return nil }
-                return Anhang(id: id, n: n, typ: typ, d: d)
+                return Anhang(id: id, n: n, typ: typ, d: d, sha256: sha256)
             }
             guard DmKrypto.bildArten.contains(typ), let b, let h, (1...8192).contains(b), (1...8192).contains(h) else { return nil }
-            return Anhang(id: id, n: n, typ: typ, b: b, h: h, alt: String(DmKrypto.saeubern(alt ?? "").unicodeScalars.prefix(500).map(Character.init)))
+            return Anhang(id: id, n: n, typ: typ, b: b, h: h, alt: String(DmKrypto.saeubern(alt ?? "").unicodeScalars.prefix(500).map(Character.init)), sha256: sha256)
         }
     }
 
@@ -154,6 +158,12 @@ public enum DmKrypto {
     static func oeffnen(_ u: Umschlag, basis: String, ich: Int, privat: P256.KeyAgreement.PrivateKey) throws -> (Data, SymmetricKey, Bool) {
         guard let mein = u.k[String(ich)], let ephRoh = Data(b64u: mein.e) else { throw Fehler.nichtFuerMich }
         let z2 = try ecdh(privat, try oeffentlich(u.s))
+        // Ein fehlender Tag gilt nur bei vollständig taglosen Beständen als Altformat.
+        guard u.k.values.allSatisfy({ h in
+            guard let t = h.t else { return mein.t == nil }
+            guard mein.t != nil, let bytes = Data(b64u: t) else { return false }
+            return bytes.count == 32 && bytes.b64u == t
+        }) else { throw Fehler.unlesbar }
         var gebunden = false
         if let t = mein.t {
             guard let soll = Data(b64u: t),
@@ -243,7 +253,8 @@ public enum DmKrypto {
     public static func gruppenNameEntschluesseln(_ umschlag: String, ich: Int, von: Int, privat: P256.KeyAgreement.PrivateKey) throws -> (name: String, absenderSchluessel: String) {
         let u = try lesen(umschlag, ich: ich)
         guard u.v == 1 else { throw Fehler.unbekannteFassung }
-        let (klar, _, _) = try oeffnen(u, basis: gruppenNameKontext(von: von, s: u.s), ich: ich, privat: privat)
+        let (klar, _, gebunden) = try oeffnen(u, basis: gruppenNameKontext(von: von, s: u.s), ich: ich, privat: privat)
+        guard gebunden else { throw Fehler.unlesbar }
         guard let roh = String(data: klar, encoding: .utf8) else { throw Fehler.unlesbar }
         let name = String(String.UnicodeScalarView(saeubern(roh).unicodeScalars.prefix(hoechstensGruppenname))).trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty else { throw Fehler.leer }
@@ -268,7 +279,10 @@ public enum DmKrypto {
         return (Data(k.nonce).b64u, k.ciphertext + k.tag)
     }
 
+    public static func pruefsumme(_ bytes: Data) -> String { Data(SHA256.hash(data: bytes)).b64u }
+
     public static func anhangEntschluesseln(_ chiffrat: Data, anhang: Anhang, schluessel: SymmetricKey, sid: Int, rid: String) throws -> Data {
+        if let hash = anhang.sha256, pruefsumme(chiffrat) != hash { throw Fehler.unlesbar }
         guard let iv = Data(b64u: anhang.n), chiffrat.count >= 16 else { throw Fehler.unlesbar }
         let k = try AES.GCM.SealedBox(nonce: AES.GCM.Nonce(data: iv), ciphertext: chiffrat.dropLast(16), tag: chiffrat.suffix(16))
         return try AES.GCM.open(k, using: schluessel, authenticating: bildKontext(sid: String(sid), rid: rid))
@@ -293,7 +307,8 @@ public enum DmKrypto {
     public static func reaktionEntschluesseln(_ umschlag: String, ich: Int, mid: Int, sid: Int, konv: String, privat: P256.KeyAgreement.PrivateKey) throws -> String {
         let u = try lesen(umschlag, ich: ich)
         guard u.v == 1 else { throw Fehler.unbekannteFassung }
-        let (klar, _, _) = try oeffnen(u, basis: reaktionsKontext(mid: mid, sid: sid, konv: konv, s: u.s), ich: ich, privat: privat)
+        let (klar, _, gebunden) = try oeffnen(u, basis: reaktionsKontext(mid: mid, sid: sid, konv: konv, s: u.s), ich: ich, privat: privat)
+        guard gebunden else { throw Fehler.unlesbar }
         guard let e = emojiPruefen(String(decoding: klar, as: UTF8.self)) else { throw Fehler.unlesbar }
         return e
     }
@@ -337,5 +352,15 @@ public enum DmKrypto {
         s = s.replacingOccurrences(of: "[\\u0020\\u00A0\\u3000]{3,}", with: "  ", options: .regularExpression)
         s = s.trimmingCharacters(in: .whitespacesAndNewlines)
         return String(String.UnicodeScalarView(s.unicodeScalars.prefix(hoechstens))).trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+}
+
+extension DmKrypto.Umschlag.Eingepackt {
+    public init(from decoder: Decoder) throws {
+        let fields = try decoder.container(keyedBy: CodingKeys.self)
+        e = try fields.decode(String.self, forKey: .e)
+        n = try fields.decode(String.self, forKey: .n)
+        w = try fields.decode(String.self, forKey: .w)
+        t = fields.contains(.t) ? try fields.decode(String.self, forKey: .t) : nil
     }
 }

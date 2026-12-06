@@ -39,6 +39,12 @@ class DmKryptoTest {
         assertEquals(800, r.anhaenge[0].b)
         assertEquals(DmKrypto.Zitat(7, bob.id, "Vorher", false), r.zitat)
         val klar = DmKrypto.anhangEntschluesseln(TestDaten.feld("v2", "bildChiffrat").ausB64u()!!, r.anhaenge[0], r.schluessel, ada.id, bob.id.toString())
+        val a = r.anhaenge[0]
+        assertEquals(DmKrypto.pruefsumme(TestDaten.feld("v2", "bildChiffrat").ausB64u()!!), a.sha256)
+        val ersatz = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding")
+        ersatz.init(javax.crypto.Cipher.ENCRYPT_MODE, javax.crypto.spec.SecretKeySpec(r.schluessel, "AES"), javax.crypto.spec.GCMParameterSpec(128, a.n.ausB64u()!!))
+        ersatz.updateAAD("cs-dm-bild-v1|2|3".toByteArray())
+        assertEquals(KryptoFehler.Art.UNLESBAR, art { DmKrypto.anhangEntschluesseln(ersatz.doFinal(byteArrayOf(42)), a, r.schluessel, 2, "3") })
         assertContentEquals(TestDaten.feld("v2", "bildKlar").ausB64u()!!, klar)
     }
 
@@ -173,7 +179,7 @@ class DmKryptoTest {
         val k = DmKrypto.neuerSchluessel()
         val bild = "Bytes aus Kotlin".toByteArray()
         val (n, chiffrat) = DmKrypto.anhangVerschluesseln(bild, k, ada.id, bob.id.toString())
-        val a = DmKrypto.Anhang("BBBBBBBBBBBBBBBBBBBBBB", n, "image/jpeg", 10, 10, "Test")
+        val a = DmKrypto.Anhang("BBBBBBBBBBBBBBBBBBBBBB", n, "image/jpeg", 10, 10, "Test", sha256 = DmKrypto.pruefsumme(chiffrat))
         val u = DmKrypto.verschluesseln("Grüße aus Kotlin ✨", listOf(a), null, ada.id, bob.id.toString(), ada.schluessel, ada.oeffentlich, mapOf(bob.id to bob.oeffentlich), k)
         val r = DmKrypto.entschluesseln(u, bob.id, ada.id, bob.id.toString(), bob.schluessel)
         assertEquals("Grüße aus Kotlin ✨", r.text)
@@ -212,6 +218,8 @@ class DmKryptoTest {
     @Test fun bindungAnDenInhalt() {
         fun lesen(u: String) = DmKrypto.entschluesseln(u, bob.id, ada.id, bob.id.toString(), bob.schluessel)
         assertTrue(lesen(TestDaten.feld("v1", "umschlag")).gebunden)
+        val teilweise = TestDaten.feld("v1", "umschlag").replaceFirst(Regex(",\"t\":\"[A-Za-z0-9_-]+\""), "")
+        assertEquals(KryptoFehler.Art.UNLESBAR, art { lesen(teilweise) })
         // Ältere Fassungen schicken keine Bindung: geht auf, gilt aber als nicht gebunden
         val alt = lesen(TestDaten.feld("bindung", "ohne"))
         assertEquals(TestDaten.feld("v1", "text"), alt.text)

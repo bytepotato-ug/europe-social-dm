@@ -1,9 +1,8 @@
 # What the server stores and checks
 
-The europe.social server is not open source. This page shows the parts of it that matter for direct messages: the
-database tables that hold DM data, and the function that checks every envelope before it is stored. Both are
-excerpts of the production code, taken from commit `60891b4ace40` of the private repository on 2026-11-19. Comments
-in the code are German.
+The europe.social server is closed source. The database excerpts below come from the private repository at
+`60891b4ace40` on November 19, 2026. The envelope validation excerpt reflects the December 6, 2026 update.
+The source comments are in German.
 
 ## Database tables
 
@@ -127,15 +126,16 @@ each account's settings for who may send DMs, typing indicators and read receipt
 Every message and reaction passes through this function before it is stored. It checks form and size, that the
 envelope names the sender's registered public key, and that the content key is wrapped for exactly the participants
 of the conversation. It cannot see or check anything inside the ciphertext, and it cannot recompute the binding tag
-`t` ([PROTOCOL.md, section 4.3](PROTOCOL.md#43-binding-the-wraps-to-the-content)); it only checks its form and
-still accepts wraps without one from app versions released before 2026-11-19. `B64U` is `/^[A-Za-z0-9_-]+$/`,
-`BILD_ID` is `/^[A-Za-z0-9_-]{22}$/`, `BINDUNG` is `/^[A-Za-z0-9_-]{43}$/`.
+`t` ([PROTOCOL.md, section 4.3](PROTOCOL.md#43-binding-the-wraps-to-the-content)).
+Every new write requires a well-formed tag on every wrap. The recipient verifies its own tag.
+`B64U` is `/^[A-Za-z0-9_-]+$/`, `BILD_ID` is `/^[A-Za-z0-9_-]{22}$/`, and
+`BINDUNG` is `/^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$/`.
 
 ```js
   // Umschlag prüfen. ziele: Kontonummern, für die eingepackt sein muss (genau diese, man selbst eingeschlossen).
   // reaktion: nur ein Emoji, nie Bilder. gruppe: passt die Liste nicht, hat sich die Mitgliedschaft geändert (409, der
   // Browser holt die Schlüssel neu und versucht es noch einmal). Je Ziel e, n, w und, seit 2026-11-19, die Bindung t;
-  // ältere Fassungen der Apps schicken t noch nicht und werden weiter angenommen. Der Server kann t nicht nachrechnen,
+  // Alle neuen Schreibvorgänge verlangen t für jedes Ziel, auch das eigene. Der Server kann t nicht nachrechnen,
   // er prüft nur die Form.
   function umschlagPruefen(ctx, roh, me, ziele, { reaktion = false, gruppe: inGruppe = false } = {}) {
     const kaputt = T(ctx, 'This message could not be encrypted. Please reload the page.');
@@ -152,13 +152,16 @@ still accepts wraps without one from app versions released before 2026-11-19. `B
     if (!eigen) throw new Error(T(ctx, 'Set up encrypted messages first: open Messages and unlock them with your passkey.'));
     const vorhanden = Object.keys(e?.k || {}).sort();
     const soll = ziele.map(String).sort();
-    if (vorhanden.join() !== soll.join()) {
+    if (vorhanden.length !== soll.length || vorhanden.some((z, i) => z !== soll[i])) {
       if (inGruppe && e && e.k && typeof e.k === 'object' && !Array.isArray(e.k)) throw Object.assign(new Error(T(ctx, 'Who’s in this conversation has changed. Please send it again.')), { veraltet: true });
       throw new Error(kaputt);
     }
     if (!e || (e.v !== 1 && !v2) || e.s !== eigen.public_key || !ok(e.n) || !ok(e.c)
       || !vorhanden.every(z => huelle(e.k[z]))
       || Object.keys(e).length !== (v2 ? 6 : 5)) throw new Error(kaputt);
+    if (vorhanden.some(z => e.k[z].t === undefined)) {
+      throw new Error(T(ctx, 'Update the app or reload the page to send encrypted messages.'));
+    }
     if (v2 && !(Array.isArray(e.b) && e.b.length <= MAX_BILDER && new Set(e.b).size === e.b.length && e.b.every(x => typeof x === 'string' && BILD_ID.test(x)))) throw new Error(kaputt);
     const grenze = reaktion ? 64 : MAX * 4 + (v2 ? MAX_BILDER * (MAX_ALT * 4 + 200) + 64 + 700 : 0) + 16;
     if (Buffer.from(e.c, 'base64url').length > grenze) throw new Error(reaktion ? kaputt : T(ctx, 'Messages can be up to {n} characters.', { n: MAX }));

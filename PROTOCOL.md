@@ -125,13 +125,14 @@ recipient could encrypt different content under K and reuse the sender's wraps f
 2. `t = HMAC-SHA-256(BK, "cs-dm-bind-v1|" v "|" n "|" c "|" <attachment ids joined by ",">)`
 
 BK comes from `z2 = ECDH(S, P)` alone, so only the sender and this one recipient can compute it. The receiving client
-recomputes `t` before it decrypts anything; if it does not match, the message is rejected. The tag covers the version
-`v`, the IV `n`, the ciphertext `c` and the attachment list `b`, so none of them can be altered. The same applies to
-reactions and group names, which use the same envelope. Implemented in `bindeText`, `bindeSchluessel`, `versiegeln`
-and `oeffnen`; `entschluesseln` reports for every message whether it was bound (`gebunden`).
+verifies its own tag before decrypting the content. It rejects an incorrect tag. The tag covers the version
+`v`, IV `n`, ciphertext `c`, and attachment IDs `b`. Reactions and group names use the same envelope.
+See `bindeText`, `bindeSchluessel`, `versiegeln`, and `oeffnen`. A client can check the **format** of
+other recipients' tags, but it cannot verify their MACs.
 
-Clients released before 2026-11-19 neither send nor check `t`; they ignore the field. What that means during the
-transition is in [9.6](#96-no-signatures-deniability-and-messages-without-binding).
+`entschluesseln` reports whether the recipient's tag was verified (`gebunden`). Applications must
+treat a missing tag as unverified regardless of the timestamp. [Section 9.6](#96-no-signatures-deniability-and-messages-without-binding)
+describes compatibility with old clients and the remaining downgrade risk.
 
 ### 4.4 Envelope
 
@@ -150,14 +151,25 @@ the sender (section 7) before showing the message as genuine.
 
 The server checks the shape of every envelope before storing it (excerpt in [SERVER.md](SERVER.md)): `s` must equal
 the sender's registered public key, and the set of accounts in `k` must be exactly the participants of the
-conversation. It cannot check anything inside, and it cannot recompute `t`.
+conversation. Every new message, edit, reaction, and encrypted group name requires a canonical, unpadded
+base64url tag encoding exactly 32 bytes for every target, including the sender. A missing tag prevents the
+write and prompts the sender to update the app or reload the page. The server cannot verify a MAC.
 
 ### 4.5 Pictures and voice messages
 
-Each file is encrypted with the same K and its own IV, AAD `cs-dm-bild-v1|<sender>|<recipient>`, and uploaded as
-ciphertext. ID, IV, type, dimensions, duration and alt text travel inside the encrypted message. The envelope lists
-only the attachment IDs (`b`) so the server can control access and delete files with the message. A swapped or foreign
-file fails authentication because its IV belongs to it.
+Each file uses the message key K, a separate IV, and AAD `cs-dm-bild-v1|<sender>|<recipient>`.
+Only the attachment IDs in `b` are visible to the server. The encrypted descriptor includes the ID, IV,
+media type, and any dimensions, duration, or alt text.
+
+New senders also include `sha256` in that descriptor. It is the unpadded base64url encoding of SHA-256
+over the complete uploaded ciphertext, including the 16-byte GCM tag. The message MAC binds the encrypted
+descriptor to each recipient's wrap. Receivers check the digest before decrypting the file. App image and
+playback state is scoped to the envelope. A previously decrypted audio file cannot bypass the check.
+
+An earlier sender omits the digest. GCM alone cannot detect replacement by a recipient who knows K and
+has the server's help. Updated clients require an explicit action to view such a message, even if its
+message tag verifies. Earlier clients ignore the new digest. The server cannot enforce the presence of
+a field inside an encrypted descriptor.
 
 ### 4.6 Replies, edits, reactions, group names
 
@@ -272,25 +284,31 @@ Storing such an envelope needs the server's help or write access to its database
 envelope from the account named in `s`; but a server that helps is exactly what end-to-end encryption is meant to
 withstand. An outside review found this on 2026-11-18; the binding tag closes it for every message that carries one.
 
-What is still open during the transition:
+**Handling older messages.** Clients with the December 6, 2026 changes reject malformed tags and
+mixed envelopes where only some wraps have a tag. Reactions and encrypted group names without tags
+are discarded. For a fully tagless message, the core returns `gebunden: false`. The interface hides its
+content until the user deliberately opens it. A warning stays visible. The interface does not offer
+replies, edits, reactions, or clickable links on that content. No client automatically adds tags to
+old messages. That would give potentially altered content a new endorsement.
 
-- App versions released before 2026-11-19 do not send the tag. Their messages, and every message stored before that
-  date, can still be altered as described.
-- Because such messages must stay readable, current clients accept an envelope without tags and report it as not
-  bound (`gebunden: false`). A malicious server could strip the tags from a new message to make it look like an old
-  one. The website and the apps do not show this difference to the user yet.
+**Downgrade risk.** While the conversation is open, updated clients remember which message IDs have
+verified tags and reject a tagless replacement for such an ID. This memory is temporary. Neither the ID
+nor the timestamp is authenticated. A malicious server can strip every tag and present the envelope
+as an unknown ID. The unverified warning and disclosure step apply regardless of its claimed age.
+Opening an unverified message does not establish its origin or integrity.
 
-Removing this needs two more steps, in this order: senders add tags to their old messages (the tag key is derived
-from `z2` alone so that this is possible afterwards), then clients refuse messages without tags. This section will
-say so when it is done.
+**Release scope.** Android build 38 and Apple build 56 introduced tags. App builds between that change
+and the December 6 update accept tagless messages without the warning and do not check attachment
+digests. Clients from before the introduction of tags cannot send new messages to an updated server.
+An updated server alone cannot protect users who read messages with an older client.
 
 ### 9.7 Group name not bound to the group
 
 The context of an encrypted group name names the sealing person and key, not the group (so a name can be sealed
-before the group exists). The server could move a name into another group of the same person; it cannot read or
-invent one. Without JavaScript in the browser, naming or renaming a group sends the name in plaintext; clients replace it with
-an encrypted name the next time a member opens the group, and the server then removes the plaintext from the group's
-history.
+before the group exists). A server could replay a name in another group where the same
+person and recipients participate. Older records may contain a plaintext name. The updated
+server refuses new plaintext names. The browser never automatically seals an old plaintext
+or unbound name. A member can explicitly rename the group to replace it.
 
 ### 9.8 Disappearing messages
 
@@ -311,8 +329,8 @@ under the negotiated one-time keys and checked it only against the public key th
 malicious server could have answered a pairing request itself and handed the new device a key of its own.
 
 Since 2026-11-19 the new device also asks its user whether the other device shows the same number, and unwraps nothing
-before the answer is yes. A key slipped in by the server gives a different number. Status: in the browser since
-2026-11-19; the Android, iPhone, iPad and Mac apps get it with their next versions. Older app versions do not ask.
+before the answer is yes. Comparing the number helps detect substitution. The browser added this check
+on November 19, 2026. It shipped in Android build 38 and Apple build 56. Earlier app versions do not ask.
 
 ## 10. Glossary
 
@@ -342,3 +360,4 @@ before the answer is yes. A key slipped in by the server gives a different numbe
 | 2026-11-16 | Pairing: the new device commits to its one-time key first (found in an internal review) |
 | 2026-11-19 | The new device confirms the number before it accepts a key during pairing (9.10; browser first, apps with their next versions) |
 | 2026-11-19 | Wraps bound to the content (4.3); reactions padded to a fixed size (4.6); replies written by the Android code are readable in the Swift code (a missing field made the whole message unreadable); the Swift code accepts emoji made of several parts as reactions. Found in an outside review on 2026-11-18, the day this repository was published. |
+| 2026-12-06 | Require tags for new writes, hide unverified history behind a warning, and bind new attachment ciphertexts with SHA-256 (4.5, 9.6). App protection requires an updated build. |

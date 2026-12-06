@@ -158,3 +158,36 @@ test('Kaputte Umschläge: immer ein abgelehntes Promise, nie ein synchroner Wurf
     await assert.rejects(p);
   }
 });
+
+test('Reject incomplete, malformed, and noncanonical tags, including on other wraps', async () => {
+  const bob = await privat(v.bob.privat);
+  for (const value of [undefined, null, 7, '', 'a'.repeat(43)]) {
+    const u = JSON.parse(v.v1.umschlag);
+    u.k[v.ada.id].t = value;
+    await assert.rejects(dm.entschluesseln(JSON.stringify(u), { ich: v.bob.id, sid: v.ada.id, rid: v.bob.id, privat: bob }));
+  }
+});
+
+test('Reject unbound reactions and group names', async () => {
+  function strip(s) {
+    const u = JSON.parse(s);
+    for (const h of Object.values(u.k)) delete h.t;
+    return JSON.stringify(u);
+  }
+  const bob = await privat(v.bob.privat), ada = await privat(v.ada.privat), rx = v.reaktion;
+  await assert.rejects(dm.gruppenNameEntschluesseln(strip(v.gruppenname.umschlag), { ich: v.bob.id, von: v.gruppenname.von, privat: bob }));
+  await assert.rejects(dm.reaktionEntschluesseln(strip(rx.umschlag), { ich: v.ada.id, mid: rx.mid, sid: rx.sid, konv: rx.konv, privat: ada }));
+});
+
+test('Reject a replacement blob with a valid GCM tag even after an earlier successful read', async () => {
+  const bob = await privat(v.bob.privat);
+  const r = await dm.entschluesseln(v.v2.umschlag, { ich: 3, sid: 2, rid: 3, privat: bob });
+  const a = r.anhaenge[0];
+  const original = dm.unb64u(v.v2.bildChiffrat);
+  assert.equal(a.sha256, dm.b64u(new Uint8Array(await crypto.subtle.digest('SHA-256', original))));
+  assert.equal(dm.b64u(await r.bild(original, a)), v.v2.bildKlar);
+  const key = await crypto.subtle.importKey('raw', r.schluesselRoh, 'AES-GCM', false, ['encrypt']);
+  const replacement = await crypto.subtle.encrypt({ name: 'AES-GCM', iv: dm.unb64u(a.n),
+    additionalData: new TextEncoder().encode('cs-dm-bild-v1|2|3') }, key, new Uint8Array([42]));
+  await assert.rejects(r.bild(replacement, a), /attachment was changed/);
+});

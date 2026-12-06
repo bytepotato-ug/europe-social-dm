@@ -22,6 +22,7 @@ if (process.argv[2] === '--pruefen') {
   const r = await dm.entschluesseln(s.umschlag, { ich: v.bob.id, sid: v.ada.id, rid: v.bob.id, privat: bob });
   if (r.text !== s.text) throw new Error(`Text weicht ab: ${r.text}`);
   if (s.bild) {
+    if (!r.gebunden || !r.anhaenge[0].sha256) throw new Error('Anhang nicht gebunden');
     const daten = await r.bild(dm.unb64u(s.bild.chiffrat), r.anhaenge[0]);
     if (dm.b64u(daten) !== s.bild.klar) throw new Error('Bild weicht ab');
   }
@@ -41,7 +42,7 @@ const k = await dm.inhaltsSchluessel();
 const bildKlar = new TextEncoder().encode('kein echtes Bild, aber Bytes');
 const bild = await dm.bildVerschluesseln(k, bildKlar, A, Bn);
 const v2 = await dm.verschluesseln({ text: 'Mit Bild', sid: A, rid: Bn, senderPrivat: ada.privat, senderPub: ada.oeffentlich, empfPub: bob.oeffentlich,
-  schluessel: k, anhaenge: [{ id: 'AAAAAAAAAAAAAAAAAAAAAA', n: bild.n, typ: 'image/jpeg', b: 800, h: 600, alt: 'Ein Hafen' }], zitat: { id: 7, von: Bn, t: 'Vorher', bild: false } });
+  schluessel: k, anhaenge: [{ id: 'AAAAAAAAAAAAAAAAAAAAAA', n: bild.n, sha256: bild.sha256, typ: 'image/jpeg', b: 800, h: 600, alt: 'Ein Hafen' }], zitat: { id: 7, von: Bn, t: 'Vorher', bild: false } });
 // Gruppe g9 mit drei Mitgliedern
 const g = await dm.verschluesseln({ text: 'An alle', sid: A, rid: 'g9', senderPrivat: ada.privat, senderPub: ada.oeffentlich, empfaenger: { [Bn]: bob.oeffentlich, [C]: cleo.oeffentlich } });
 // Gruppenname (Ada versiegelt für Bob und Cleo), mit Umlauten und Emoji

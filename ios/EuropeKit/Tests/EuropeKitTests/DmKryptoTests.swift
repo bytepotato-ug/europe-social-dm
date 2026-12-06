@@ -44,6 +44,14 @@ import Testing
         #expect(r.zitat == DmKrypto.Zitat(id: 7, von: v.bob.id, t: "Vorher", bild: false))
         let klar = try DmKrypto.anhangEntschluesseln(Data(b64u: v.v2.bildChiffrat!)!, anhang: r.anhaenge[0], schluessel: r.schluessel, sid: v.ada.id, rid: String(v.bob.id))
         #expect(klar == Data(b64u: v.v2.bildKlar!)!)
+        let a = r.anhaenge[0]
+        #expect(a.sha256 == DmKrypto.pruefsumme(Data(b64u: v.v2.bildChiffrat!)!))
+        // Ein anderer Empfänger kann sogar einen Blob mit gültigem GCM-Tag unter demselben IV erzeugen.
+        let ersatz = try AES.GCM.seal(Data([42]), using: r.schluessel, nonce: AES.GCM.Nonce(data: Data(b64u: a.n)!),
+                                      authenticating: Data("cs-dm-bild-v1|2|3".utf8))
+        #expect(throws: DmKrypto.Fehler.unlesbar) {
+            try DmKrypto.anhangEntschluesseln(ersatz.ciphertext + ersatz.tag, anhang: a, schluessel: r.schluessel, sid: 2, rid: "3")
+        }
     }
 
     @Test func browserGruppeUndReaktion() throws {
@@ -60,6 +68,12 @@ import Testing
     @Test func bindungAnDenInhalt() throws {
         let lesen = { (u: String) in try DmKrypto.entschluesseln(u, ich: v.bob.id, sid: v.ada.id, rid: String(v.bob.id), privat: v.bob.schluessel) }
         #expect(try lesen(v.v1.umschlag).gebunden)
+        var gemischt = try #require(JSONSerialization.jsonObject(with: Data(v.v1.umschlag.utf8)) as? [String: Any])
+        var ziele = try #require(gemischt["k"] as? [String: [String: Any]])
+        ziele[String(v.ada.id)]?["t"] = nil
+        gemischt["k"] = ziele
+        let teilweise = String(decoding: try JSONSerialization.data(withJSONObject: gemischt), as: UTF8.self)
+        #expect(throws: DmKrypto.Fehler.unlesbar) { try lesen(teilweise) }
         // Ältere Fassungen schicken keine Bindung: geht auf, gilt aber als nicht gebunden
         let alt = try lesen(v.bindung.ohne)
         #expect(alt.text == v.v1.text && !alt.gebunden)
@@ -165,7 +179,7 @@ import Testing
         let k = SymmetricKey(size: .bits256)
         let bild = Data("Bytes aus Swift".utf8)
         let (n, chiffrat) = try DmKrypto.anhangVerschluesseln(bild, schluessel: k, sid: v.ada.id, rid: String(v.bob.id))
-        let a = DmKrypto.Anhang(id: "BBBBBBBBBBBBBBBBBBBBBB", n: n, typ: "image/jpeg", b: 10, h: 10, alt: "Test")
+        let a = DmKrypto.Anhang(id: "BBBBBBBBBBBBBBBBBBBBBB", n: n, typ: "image/jpeg", b: 10, h: 10, alt: "Test", sha256: DmKrypto.pruefsumme(chiffrat))
         let u = try DmKrypto.verschluesseln(text: "Grüße aus Swift ✨", anhaenge: [a], sid: v.ada.id, rid: String(v.bob.id), privat: v.ada.schluessel, pub: v.ada.oeffentlich, ziele: [v.bob.id: v.bob.oeffentlich], schluessel: k)
         let r = try DmKrypto.entschluesseln(u, ich: v.bob.id, sid: v.ada.id, rid: String(v.bob.id), privat: v.bob.schluessel)
         #expect(r.text == "Grüße aus Swift ✨")

@@ -7,6 +7,9 @@ import kotlinx.serialization.EncodeDefault
 import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.decodeFromJsonElement
+import kotlinx.serialization.json.jsonObject
 
 /**
  * Direktnachrichten, bitgenau wie public/javascripts/dmcrypto.js und DmKrypto.swift (dort steht das Verfahren
@@ -41,21 +44,23 @@ object DmKrypto {
         val h: Int? = null,
         val alt: String? = null,
         val d: Int? = null,
+        val sha256: String? = null,
     ) {
         val istTon: Boolean get() = typ in tonArten
 
         /** dmcrypto.js, anhangPruefen: alles Unbekannte fällt weg */
         internal fun geprueft(): Anhang? {
             if (!ID.matches(id) || !IV.matches(n)) return null
+            if (sha256 != null && sha256.ausB64u()?.let { it.size == 32 && it.b64u == sha256 } != true) return null
             if (typ in tonArten) {
                 val dauer = d ?: return null
-                return if (dauer in 1..300) Anhang(id, n, typ, d = dauer) else null
+                return if (dauer in 1..300) Anhang(id, n, typ, d = dauer, sha256 = sha256) else null
             }
             if (typ !in bildArten) return null
             val breite = b ?: return null
             val hoehe = h ?: return null
             if (breite !in 1..8192 || hoehe !in 1..8192) return null
-            return Anhang(id, n, typ, breite, hoehe, vorne(saeubern(alt ?: ""), HOECHSTENS_ALT))
+            return Anhang(id, n, typ, breite, hoehe, vorne(saeubern(alt ?: ""), HOECHSTENS_ALT), sha256 = sha256)
         }
 
         private companion object {
@@ -148,6 +153,10 @@ object DmKrypto {
         val mein = u.k[ich.toString()] ?: throw KryptoFehler(KryptoFehler.Art.NICHT_FUER_MICH)
         val ephRoh = mein.e.ausB64u() ?: throw KryptoFehler(KryptoFehler.Art.NICHT_FUER_MICH)
         val z2 = Krypto.ecdh(privat, Krypto.oeffentlichAusB64u(u.s))
+        if (!u.k.values.all { h ->
+                if (h.t == null) mein.t == null
+                else mein.t != null && b64(h.t).let { it.size == 32 && it.b64u == h.t }
+            }) throw KryptoFehler(KryptoFehler.Art.UNLESBAR)
         var gebunden = false
         if (mein.t != null) {
             val soll = Krypto.hmacSha256(bindeSchluessel(z2, ephRoh, basis, ich.toString()), bindeText(u.v, u.n, u.c, u.b))
@@ -163,7 +172,11 @@ object DmKrypto {
     private fun b64(s: String): ByteArray = s.ausB64u() ?: throw KryptoFehler(KryptoFehler.Art.UNLESBAR)
 
     private fun lesen(text: String, ich: Int): Umschlag {
-        val u = try { kernJson.decodeFromString<Umschlag>(text) } catch (e: Exception) { throw KryptoFehler(KryptoFehler.Art.UNLESBAR, e) }
+        val u = try {
+            val fields = kernJson.parseToJsonElement(text)
+            require(fields.jsonObject.getValue("k").jsonObject.values.none { it.jsonObject["t"] == JsonNull })
+            kernJson.decodeFromJsonElement<Umschlag>(fields)
+        } catch (e: Exception) { throw KryptoFehler(KryptoFehler.Art.UNLESBAR, e) }
         if (u.k[ich.toString()] == null) throw KryptoFehler(KryptoFehler.Art.NICHT_FUER_MICH)
         return u
     }
@@ -236,7 +249,9 @@ object DmKrypto {
     fun gruppenNameEntschluesseln(umschlag: String, ich: Int, von: Int, privat: PrivateKey): GruppenName {
         val u = lesen(umschlag, ich)
         if (u.v != 1) throw KryptoFehler(KryptoFehler.Art.UNBEKANNTE_FASSUNG)
-        val klar = oeffnen(u, gruppenNameKontext(von, u.s), ich, privat).klar
+        val g = oeffnen(u, gruppenNameKontext(von, u.s), ich, privat)
+        if (!g.gebunden) throw KryptoFehler(KryptoFehler.Art.UNLESBAR)
+        val klar = g.klar
         val roh = try { klar.decodeToString(throwOnInvalidSequence = true) } catch (e: Exception) { throw KryptoFehler(KryptoFehler.Art.UNLESBAR, e) }
         val name = kappen(vorne(saeubern(roh), HOECHSTENS_GRUPPENNAME))
         if (name.isEmpty()) throw KryptoFehler(KryptoFehler.Art.LEER)
@@ -262,7 +277,10 @@ object DmKrypto {
         return iv.b64u to Krypto.gcmSiegeln(schluessel, iv, daten, bildKontext(sid.toString(), rid))
     }
 
+    fun pruefsumme(bytes: ByteArray): String = Krypto.sha256(bytes).b64u
+
     fun anhangEntschluesseln(chiffrat: ByteArray, anhang: Anhang, schluessel: ByteArray, sid: Int, rid: String): ByteArray {
+        if (anhang.sha256 != null && pruefsumme(chiffrat) != anhang.sha256) throw KryptoFehler(KryptoFehler.Art.UNLESBAR)
         val iv = anhang.n.ausB64u() ?: throw KryptoFehler(KryptoFehler.Art.UNLESBAR)
         return Krypto.gcmOeffnen(schluessel, iv, chiffrat, bildKontext(sid.toString(), rid))
     }
@@ -284,7 +302,9 @@ object DmKrypto {
     fun reaktionEntschluesseln(umschlag: String, ich: Int, mid: Int, sid: Int, konv: String, privat: PrivateKey): String {
         val u = lesen(umschlag, ich)
         if (u.v != 1) throw KryptoFehler(KryptoFehler.Art.UNBEKANNTE_FASSUNG)
-        val klar = oeffnen(u, reaktionsKontext(mid, sid, konv, u.s), ich, privat).klar
+        val g = oeffnen(u, reaktionsKontext(mid, sid, konv, u.s), ich, privat)
+        if (!g.gebunden) throw KryptoFehler(KryptoFehler.Art.UNLESBAR)
+        val klar = g.klar
         return emojiPruefen(klar.decodeToString()) ?: throw KryptoFehler(KryptoFehler.Art.UNLESBAR)
     }
 

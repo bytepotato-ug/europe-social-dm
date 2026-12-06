@@ -217,6 +217,10 @@
       return Promise.all([ecdh(o.privat, x[0]), ecdh(o.privat, x[1])]);
     }).then(function (z) {
       var ephRaw = unb64u(mein.e);
+      // Nur vollständig taglose Bestände sind als ungeprüfter Inhalt lesbar.
+      if (!Object.values(u.k).every(function (h) {
+        return h && (mein.t === undefined ? h.t === undefined : typeof h.t === 'string' && /^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$/.test(h.t));
+      })) throw new Error('This message was changed after it was sent.');
       if (mein.t === undefined) return kek(z[0], z[1], ephRaw, basis, String(o.ich), ['decrypt']);
       return bindeSchluessel(z[1], ephRaw, basis, String(o.ich)).then(function (bk) {
         return sub.verify('HMAC', bk, unb64u(mein.t), bindeText(u));
@@ -294,6 +298,7 @@
     try { u = umschlagLesen(text, o); } catch (e) { return Promise.reject(e); }
     if (u.v !== 1) return Promise.reject(new Error('Unknown version.'));
     return oeffnen(u, reaktionsKontext(o.mid, o.sid, o.konv, u.s), o).then(function (r) {
+      if (!r.gebunden) throw new Error('Unverified message');
       var emoji = emojiPruefen(dec.decode(r.klar));
       if (!emoji) throw new Error('Not a reaction.');
       return { emoji: emoji, absenderSchluessel: u.s, gebunden: r.gebunden };
@@ -304,27 +309,34 @@
   // Inhaltsschlüssel für eine Nachricht mit Bildern: vor dem Hochladen erzeugt, beim Senden an verschluesseln übergeben
   function inhaltsSchluessel() { return sub.generateKey({ name: 'AES-GCM', length: 256 }, true, ['encrypt', 'decrypt']); }
   function bildKontext(sid, rid) { return enc.encode('cs-dm-bild-v1|' + sid + '|' + rid); }
-  // Liefert { n: IV (base64url), daten: Chiffrat }
+  // Der Digest steht im verschlüsselten, gebundenen Anhang. AES-GCM allein
+  // schützt den Blob nicht gegenüber anderen Empfängern mit demselben Schlüssel.
+  function pruefsumme(bytes) {
+    return sub.digest('SHA-256', bytes).then(function (h) { return b64u(new Uint8Array(h)); });
+  }
+  // Liefert { n: IV (base64url), daten: Chiffrat, sha256: Digest des Chiffrats }
   function bildVerschluesseln(k, bytes, sid, rid) {
     var iv = zufall(12);
     return sub.encrypt({ name: 'AES-GCM', iv: iv, additionalData: bildKontext(String(sid), String(rid)) }, k, bytes)
-      .then(function (c) { return { n: b64u(iv), daten: new Uint8Array(c) }; });
+      .then(function (c) { return pruefsumme(c).then(function (h) { return { n: b64u(iv), daten: new Uint8Array(c), sha256: h }; }); });
   }
   // Ein Anhang aus dem verschlüsselten Teil (Bild oder Sprachnachricht): streng geprüft, alles Unbekannte fällt weg
   function anhangPruefen(a) {
     if (!a || typeof a !== 'object' || typeof a.id !== 'string' || !/^[A-Za-z0-9_-]{22}$/.test(a.id)) return null;
     if (typeof a.n !== 'string' || !/^[A-Za-z0-9_-]{16}$/.test(a.n)) return null;
+    if (a.sha256 != null && (typeof a.sha256 !== 'string' || !/^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$/.test(a.sha256))) return null;
+    var digest = a.sha256 ? { sha256: a.sha256 } : {};
     if (TONARTEN.indexOf(a.typ) >= 0) {
       var d = Number(a.d);
       if (!(d >= 1 && d <= MAX_DAUER) || d % 1) return null;
-      return { id: a.id, n: a.n, typ: a.typ, d: d };
+      return Object.assign(digest, { id: a.id, n: a.n, typ: a.typ, d: d });
     }
     if (ARTEN.indexOf(a.typ) < 0) return null;
     var b = Number(a.b), h = Number(a.h);
     if (!(b >= 1 && b <= 8192 && h >= 1 && h <= 8192) || b % 1 || h % 1) return null;
     var alt = saeubern(typeof a.alt === 'string' ? a.alt : '');
     alt = Array.from(alt).slice(0, MAX_ALT).join('');
-    return { id: a.id, n: a.n, typ: a.typ, b: b, h: h, alt: alt };
+    return Object.assign(digest, { id: a.id, n: a.n, typ: a.typ, b: b, h: h, alt: alt });
   }
 
   // Länge verstecken: Der Klartext wird vor dem Verschlüsseln mit Leerzeichen auf die nächste Stufe aufgefüllt
@@ -384,7 +396,8 @@
       }
       return {
         text: saeubern(text), absenderSchluessel: u.s, anhaenge: anhaenge, zitat: zitat, schluesselRoh: r.roh, gebunden: r.gebunden,
-        bild: function (chiffrat, a) {
+        bild: async function (chiffrat, a) {
+          if (a.sha256 && await pruefsumme(chiffrat) !== a.sha256) throw new Error('This attachment was changed after it was sent.');
           return sub.decrypt({ name: 'AES-GCM', iv: unb64u(a.n), additionalData: bildKontext(sid, rid) }, r.schluessel, chiffrat).then(function (d) { return new Uint8Array(d); });
         },
       };
@@ -412,6 +425,7 @@
     try { u = umschlagLesen(text, o); } catch (e) { return Promise.reject(e); }
     if (u.v !== 1) return Promise.reject(new Error('Unknown version.'));
     return oeffnen(u, gruppenNameKontext(String(o.von), u.s), o).then(function (r) {
+      if (!r.gebunden) throw new Error('Unverified message');
       var name = gruppenNamePruefen(dec.decode(r.klar));
       if (!name) throw new Error('Not a name.');
       return { name: name, absenderSchluessel: u.s, ziele: Object.keys(u.k), gebunden: r.gebunden };

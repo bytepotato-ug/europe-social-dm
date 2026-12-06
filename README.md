@@ -17,8 +17,8 @@ what that means for what you can and cannot verify is in
   encrypted, unlocked by a passkey (WebAuthn PRF), a recovery code, or handed over from another device of the same
   account.
 - Each message gets a fresh key (AES-256-GCM). That key is wrapped for every participant with ECDH (P-256) and HKDF,
-  and every wrap is bound to the exact content with an HMAC, so a recipient cannot put other words under the sender's
-  name. Text, pictures, voice messages, replies, reactions and group names are encrypted.
+  and an HMAC binds each new wrap to the encrypted content. New picture and voice message descriptors
+  include the SHA-256 digest of the uploaded ciphertext. Replies, reactions, and group names are encrypted.
 - Apps remember the keys of the people you write with and warn you when one changes. A safety number lets two people
   check that nobody is in between.
 - No third-party crypto library: WebCrypto, CryptoKit, the Java standard library. Two small pieces the Java library
@@ -28,9 +28,10 @@ what that means for what you can and cannot verify is in
 What the server can still see (who writes to whom and when, group membership) and what this design does not protect
 against (no forward secrecy yet, among others) is written down in
 [PROTOCOL.md, sections 8 and 9](PROTOCOL.md#8-what-the-server-sees). What changed and why is in
-[section 11](PROTOCOL.md#11-changes-to-the-protocol); the first outside review, on the day of publication, found a way
-for a recipient to forge a message with the server's help. The binding closes it for messages sent by current
-clients; what remains during the transition is in
+[section 11](PROTOCOL.md#11-changes-to-the-protocol). An outside review found that with the server's
+help, another recipient could replace a message that had no binding tag. Updated clients verify
+their own tag and hide unverified messages behind a warning. Older apps lack this protection.
+Read about the remaining risk in
 [section 9.6](PROTOCOL.md#96-no-signatures-deniability-and-messages-without-binding).
 
 ## Layout
