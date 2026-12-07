@@ -13,6 +13,30 @@ what that means for what you can and cannot verify is in
 
 ## In short
 
+The published apps currently use the protocol described below. The next
+protected-messaging release is being tested with a separate MLS core. Its
+source is in [`dm-mls-lab/`](dm-mls-lab/) and [`dm-core/`](dm-core/).
+The two directories include the locked Rust dependencies, the browser build
+scripts, and the archive and MLS tests. The browser artifact and exact
+third-party source links are in [`public/javascripts/`](public/javascripts/).
+
+The candidate uses suite `0x0020` from the IETF MLS post-quantum draft
+with a hybrid ML-KEM-768 and X25519 key exchange and ML-DSA-44 signatures.
+The history archive is separate from live device state. Restoring it does
+not restore a device's messaging keys. This integration has not received
+an independent audit.
+
+To check the candidate core with Rust 1.95.0 and the `wasm32-wasip1` target:
+
+```bash
+cargo test --locked --manifest-path dm-core/Cargo.toml
+cargo test --locked --manifest-path dm-mls-lab/Cargo.toml
+cargo fetch --locked --manifest-path dm-mls-lab/Cargo.toml
+bash dm-mls-lab/build-web.sh
+```
+
+### Currently published protocol
+
 - Every account has its own key pair, created on the user's device. The private key reaches the server only
   encrypted, unlocked by a passkey (WebAuthn PRF), a recovery code, or handed over from another device of the same
   account.

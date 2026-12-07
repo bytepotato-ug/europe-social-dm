@@ -1,0 +1,23 @@
+europe.social protected messaging
+Mozilla Public License 2.0 source availability
+
+The following unmodified HPKE libraries are distributed under the Mozilla Public License, version 2.0. The links provide the exact source packages with the original notices. The package checksums are SHA-256.
+
+License: https://www.mozilla.org/MPL/2.0/
+Author listed in the packages: Franziskus Kiefer
+
+hpke-rs 0.8.1
+https://static.crates.io/crates/hpke-rs/hpke-rs-0.8.1.crate
+cb3d62c3ce304a6ac89d584cdc8c619416bced26230a294df2ae7de1dc163a48
+
+hpke-rs-crypto 0.8.0
+https://static.crates.io/crates/hpke-rs-crypto/hpke-rs-crypto-0.8.0.crate
+72ae5655535eadbe2c8091ccc4c1913768b795dc04d1b85c821d5c41fe49d828
+
+hpke-rs-libcrux 0.8.1
+https://static.crates.io/crates/hpke-rs-libcrux/hpke-rs-libcrux-0.8.1.crate
+8d6ff06f438a10440a8a2972f15d89d2a725aa9b150164573203bd13e48c0d12
+
+hpke-rs-rust-crypto 0.8.0
+https://static.crates.io/crates/hpke-rs-rust-crypto/hpke-rs-rust-crypto-0.8.0.crate
+2ed2ce2a3de9b4b7f4d829d3e45e40c19daea7ff0246e7f22b9c7d6b00d1b517

@@ -1,0 +1,21 @@
+[package]
+name = "es-dm-core"
+version = "0.1.0"
+edition = "2021"
+publish = false
+[lib]
+crate-type = ["cdylib","staticlib","rlib"]
+[dependencies]
+hpke = { version = "=0.15.2", default-features=false, features=["mlkem","x25519","aes","hkdfsha2","getrandom","alloc"] }
+ml-dsa = { version = "=0.1.2", features=["zeroize"] }
+base64 = "=0.22.1"
+aes-gcm-siv = "=0.12.1"
+hkdf = "=0.12.4"
+sha2 = "=0.10.9"
+zeroize = "=1.9.2"
+serde_json = "=1.0.157"
+getrandom = "=0.3.4"
+
+# Only the separate experimental manifests define these features.
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(feature, values("ratchet-lab","mls-lab"))'] }
