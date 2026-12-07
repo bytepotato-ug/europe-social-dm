@@ -241,6 +241,15 @@ object DmKrypto {
 
     class GruppenName(val name: String, val absenderSchluessel: String)
 
+    /** Derselbe gebundene v1-Umschlag und Kontext wie gruppenNameVerschluesseln im Browser. */
+    fun gruppenNameVerschluesseln(name: String, von: Int, privat: PrivateKey, pub: String, ziele: Map<Int, String>): String {
+        val klar = kappen(vorne(saeubern(name), HOECHSTENS_GRUPPENNAME))
+        if (klar.isEmpty()) throw KryptoFehler(KryptoFehler.Art.LEER)
+        val alle = ziele.entries.associate { it.key.toString() to it.value }.toMutableMap()
+        alle[von.toString()] = pub
+        return versiegeln(gruppenNameKontext(von, pub), auffuellen(klar.toByteArray(), MAX_V1), privat, pub, alle, 1, null, null)
+    }
+
     /**
      * Verschlüsselter Gruppenname (dmcrypto.js, gruppenNameEntschluesseln): derselbe Umschlag wie eine v1-Nachricht, Kontext aus
      * der Kontonummer dessen, der versiegelt hat ([von], beim Server name_by), und seinem Schlüssel im Umschlag.

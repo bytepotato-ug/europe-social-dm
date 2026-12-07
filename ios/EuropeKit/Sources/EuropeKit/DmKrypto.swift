@@ -246,6 +246,17 @@ public enum DmKrypto {
     public static let hoechstensGruppenname = 50
     static func gruppenNameKontext(von: Int, s: String) -> String { "cs-dm-gname-v1|\(von)|\(s)" }
 
+    /// Derselbe gebundene Gruppenname-Umschlag wie im Web, einschließlich des eigenen Kontos.
+    public static func gruppenNameVerschluesseln(_ roh: String, von: Int, privat: P256.KeyAgreement.PrivateKey,
+                                                pub: String, ziele: [Int: String]) throws -> String {
+        let name = String(String.UnicodeScalarView(saeubern(roh).unicodeScalars.prefix(hoechstensGruppenname))).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty else { throw Fehler.leer }
+        var alle = Dictionary(uniqueKeysWithValues: ziele.map { (String($0.key), $0.value) })
+        alle[String(von)] = pub
+        return try versiegeln(basis: gruppenNameKontext(von: von, s: pub), klar: auffuellen(Data(name.utf8), hoechstens: maxV1),
+                              privat: privat, pub: pub, ziele: alle, v: 1, b: nil)
+    }
+
     /// Verschlüsselter Gruppenname (dmcrypto.js, gruppenNameEntschluesseln): derselbe Umschlag wie eine v1-Nachricht, Kontext
     /// aus der Kontonummer dessen, der versiegelt hat (`von`, beim Server name_von / name_by), und seinem Schlüssel im Umschlag.
     /// `absenderSchluessel` muss der Aufrufer gegen den bekannten Schlüssel von `von` halten; ohne das könnte der Server

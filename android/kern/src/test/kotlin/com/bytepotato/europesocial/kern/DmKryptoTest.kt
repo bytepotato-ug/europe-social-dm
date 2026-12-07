@@ -81,6 +81,37 @@ class DmKryptoTest {
         assertNull(lesen(null, emptyMap()))
     }
 
+    @Test fun gruppennameAusKotlinIstImBrowserLesbar() {
+        val name = "Göttingen 🥔"
+        val u = DmKrypto.gruppenNameVerschluesseln("  $name  ", ada.id, ada.schluessel, ada.oeffentlich, mapOf(bob.id to bob.oeffentlich))
+        for (p in listOf(ada, bob)) assertEquals(name, DmKrypto.gruppenNameEntschluesseln(u, p.id, ada.id, p.schluessel).name)
+        assertFailsWith<KryptoFehler> { DmKrypto.gruppenNameEntschluesseln(u, cleo.id, ada.id, cleo.schluessel) }
+        assertFailsWith<KryptoFehler> { DmKrypto.gruppenNameEntschluesseln(u, bob.id, cleo.id, bob.schluessel) }
+        assertFailsWith<KryptoFehler> { DmKrypto.gruppenNameVerschluesseln("   ", ada.id, ada.schluessel, ada.oeffentlich, emptyMap()) }
+        val lang = DmKrypto.gruppenNameVerschluesseln("🥔".repeat(60), ada.id, ada.schluessel, ada.oeffentlich, emptyMap())
+        assertEquals("🥔".repeat(50), DmKrypto.gruppenNameEntschluesseln(lang, ada.id, ada.id, ada.schluessel).name)
+        assumeTrue(TestDaten.node != null, "node fehlt")
+        val datei = File.createTempFile("europe-gruppenname-kotlin-", ".json")
+        try {
+            fun s(x: String) = kernJson.encodeToString(kotlinx.serialization.serializer<String>(), x)
+            datei.writeText("""{"envelope":${s(u)},"name":${s(name)}}""")
+            val js = """
+                import fs from 'node:fs'; import {createRequire} from 'node:module';
+                const require=createRequire(process.cwd()+'/package.json');
+                const dm=require('./public/javascripts/dmcrypto.js');
+                const v=JSON.parse(fs.readFileSync('ios/EuropeKit/Tests/EuropeKitTests/Daten/dm.json','utf8'));
+                const x=JSON.parse(fs.readFileSync(process.argv[1],'utf8'));
+                const privat=await crypto.subtle.importKey('pkcs8',dm.unb64u(v.bob.privat),{name:'ECDH',namedCurve:'P-256'},true,['deriveBits']);
+                const r=await dm.gruppenNameEntschluesseln(x.envelope,{ich:v.bob.id,von:v.ada.id,privat});
+                if(r.name!==x.name||!r.gebunden)throw Error('Gruppenname weicht ab');
+                console.log('Kotlin → Browser: Gruppenname lesbar');
+            """.trimIndent()
+            val (code, aus) = TestDaten.nodeLaufen("--input-type=module", "-e", js, datei.absolutePath)
+            assertEquals(0, code, aus)
+            assertTrue("Gruppenname lesbar" in aus, aus)
+        } finally { datei.delete() }
+    }
+
     @Test fun einpackenWieImBrowser() {
         val prf = TestDaten.feld("einpacken", "prf").ausB64u()!!
         val uid = TestDaten.zahl("einpacken", "uid")

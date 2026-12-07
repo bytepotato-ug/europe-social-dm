@@ -208,6 +208,23 @@ import Testing
         #expect(DmKrypto.saeubern("  a\u{202E}b\u{200B}c\n\n\n\nd  ") == "abc\n\nd")
         #expect(DmKrypto.saeubern(String(repeating: "x", count: 1200)).count == 1000)
     }
+    @Test func gruppennamenSchreiben() throws {
+        let name = "  Neue Gruppe 🌍  "
+        let u = try DmKrypto.gruppenNameVerschluesseln(name, von: v.ada.id, privat: v.ada.schluessel,
+                                                     pub: v.ada.oeffentlich, ziele: [v.bob.id: v.bob.oeffentlich, v.cleo.id: v.cleo.oeffentlich])
+        for p in [v.ada, v.bob, v.cleo] {
+            let r = try DmKrypto.gruppenNameEntschluesseln(u, ich: p.id, von: v.ada.id, privat: p.schluessel)
+            #expect(r.name == "Neue Gruppe 🌍")
+            #expect(r.absenderSchluessel == v.ada.oeffentlich)
+        }
+        #expect(throws: (any Error).self) {
+            try DmKrypto.gruppenNameEntschluesseln(u, ich: v.bob.id, von: v.cleo.id, privat: v.bob.schluessel)
+        }
+        #expect(throws: DmKrypto.Fehler.leer) {
+            try DmKrypto.gruppenNameVerschluesseln("  ", von: v.ada.id, privat: v.ada.schluessel, pub: v.ada.oeffentlich, ziele: [:])
+        }
+    }
+
 }
 
 @Suite struct LaengeTests {
